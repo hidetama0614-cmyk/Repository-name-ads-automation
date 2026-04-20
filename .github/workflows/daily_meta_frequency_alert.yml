@@ -1,8 +1,6 @@
 name: Daily Meta Frequency Alert
 
 on:
-  schedule:
-    - cron: '0 0 * * *'  # 毎日 09:00 JST (00:00 UTC)
   workflow_dispatch:       # GitHub画面から手動実行も可能
 
 jobs:
