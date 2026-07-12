@@ -1,0 +1,30 @@
+name: Weekly Meta Token Expiry Check
+
+on:
+  schedule:
+    - cron: '0 1 * * 1'   # 毎週月曜日 午前10時（日本時間）
+  workflow_dispatch:        # GitHub画面から手動実行も可能
+
+jobs:
+  meta-token-check:
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: Python のセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 依存関係をインストール
+        run: pip install python-dotenv requests
+
+      - name: Meta トークン有効期限チェック
+        env:
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python マーケティング/meta_token_check.py
