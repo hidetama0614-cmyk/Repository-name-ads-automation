@@ -1,7 +1,7 @@
 # 機密情報（絶対にコミットしない）
 .env
 service_account.json
-client_secret.json.json
+client_secret.json
 refresh_token.txt
 
 # Python

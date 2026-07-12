@@ -10,6 +10,7 @@ keyword_report.py — キーワード・キャンペーン別実績の週次レ�
 """
 
 import os
+import sys
 import json
 from dotenv import load_dotenv
 from google.ads.googleads.client import GoogleAdsClient
@@ -17,6 +18,10 @@ from google.ads.googleads.errors import GoogleAdsException
 import gspread
 from google.oauth2.service_account import Credentials
 from datetime import date
+
+# analyze.py は 商品企画/ に一本化されている（技術/main.py と共通利用）
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(BASE_DIR, "商品企画"))
 import analyze
 
 load_dotenv()
