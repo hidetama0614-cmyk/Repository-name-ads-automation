@@ -11,6 +11,7 @@
 | `マーケティング/` | Google広告の運用・分析・レポート自動化 |
 | `商品企画/` | 化粧品・健康食品・フィットネスサービスの企画・開発・キャンペーン設計 |
 | `技術（ツール開発・自動化）/` | 自動化システムの構築・API連携・業務効率化ツール開発 |
+| `claude/agents/` | 各種専門エージェントの役割定義（Markdown、参照用） |
 
 ## 共通ルール
 
@@ -18,10 +19,31 @@
 - 文字コードはUTF-8
 - 設定値は`.env`または`config.json`に外出しし、コードに直書きしない
 - 作業記録・判断理由は`ナレッジ/改善ログ/`に残す
+
 ## 技術スタック
 - Python 3.x
 - Google Ads API
 - Google Analytics 4（GA4）
 - Google Sheets API / Google Apps Script
 - Claude API（Anthropic）
+- Salesforce API（外部クライアントアプリケーション／OAuth）
 - Slack Webhook
+
+## 商品企画エージェント
+
+ユーザーから「商品テーマ」「カテゴリ」「競合商品ページのURL（2〜5件）」が渡されたら、
+`claude/agents/product-planner.md` の役割定義に沿って、以下を行う。
+
+1. 各URLをWebFetchで取得し、競合分析（商品特長・メイン訴求・選ばれる理由・不満な声など）を行う
+2. 市場調査・自社商品コンセプト（企画サマリー、参入余地、メイン訴求、商品の強み、商品形状、想定売り場、売価/容量、キー成分、ボトルネックとそれを超える策、解雇（解約）条件）を設計する
+3. 分析結果をJSONにまとめ、`商品企画/generate_concept_sheet.py` を実行して `.xlsx` を生成する
+   ```
+   python 商品企画/generate_concept_sheet.py <入力JSON>
+   ```
+   （入力JSONの形式はスクリプト冒頭のdocstring参照。外部LLM API・Google認証は不要）
+4. 生成物は `商品企画/output/`（Gitにはコミットしない）に保存し、`SendUserFile` 等でユーザーに渡す
+
+詳しい使い方は `商品企画/README_商品企画エージェント.md` を参照。
+
+## 機密情報の扱い
+`.env` / `service_account.json` はコミットしない（`.gitignore`で除外済み）。マーケティング・技術系スクリプトの実行にはこれらローカルの認証情報が必要（商品企画エージェントには不要）。
