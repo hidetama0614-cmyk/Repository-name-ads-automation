@@ -246,6 +246,12 @@ def main():
         print(f"    {area_info['area']}: {stores}")
     print()
 
+    # 二重実行防止：先頭ブロックが既に対象年月なら、重複作成を避けて処理を中止する
+    if cur_year == year_label and cur_month == month_label:
+        print(f"[中止] 先頭ブロックが既に{year_label}{month_label}分になっています。"
+              f"同じ月に2回実行すると行が重複するため、処理を中止します。")
+        sys.exit(0)
+
     # ③ 突き合わせと新しい値の計算（安全チェック含む）
     print("③ Salesforceデータとスプレッドシートの店舗を突き合わせ中...")
     plan = []  # (行番号, 店舗名 or 合計, 新しいG値)
