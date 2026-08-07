@@ -139,7 +139,7 @@ def select_and_summarize(candidates):
         try:
             response = client.chat.completions.create(
                 model=MODEL,
-                max_tokens=1024,
+                max_tokens=2048,
                 messages=[
                     {"role": "system", "content": PICK_SYSTEM_PROMPT},
                     {"role": "user", "content": user_message},
