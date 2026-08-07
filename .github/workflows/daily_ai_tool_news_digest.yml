@@ -1,0 +1,33 @@
+name: Daily AI Tool News Digest
+
+on:
+  schedule:
+    - cron: '30 22 * * *'   # 毎日 午前7時30分（日本時間）
+  workflow_dispatch:         # GitHub画面から手動実行も可能
+
+jobs:
+  ai-tool-news-digest:
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    defaults:
+      run:
+        working-directory: マーケティング
+
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      - name: Python のセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 依存関係をインストール
+        run: pip install feedparser requests groq python-dotenv
+
+      - name: AIツールニュースダイジェストを実行
+        env:
+          GROQ_API_KEY:        ${{ secrets.GROQ_API_KEY }}
+          SLACK_WEBHOOK_AI_URL: ${{ secrets.SLACK_WEBHOOK_AI_URL }}
+        run: python ai_tool_news_digest.py
