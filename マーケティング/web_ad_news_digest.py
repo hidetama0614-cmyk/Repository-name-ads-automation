@@ -49,6 +49,14 @@ MAX_TOTAL_CANDIDATES = 20
 # 1. Googleニュース検索（RSS）から候補記事を収集
 # ---------------------------------------------------------------------------
 
+# Googleニュース側にブラウザからのアクセスだと認識してもらうためのヘッダー
+# （付けないとGitHub Actionsのようなサーバー環境からのアクセスが弾かれることがある）
+REQUEST_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+}
+
+
 def _fetch_query_entries(query):
     """1つのキーワードでGoogleニュースRSSを取得し、記事リストを返す。"""
     # when:1d を付けると、Googleニュース側で「直近24時間」に絞り込んでくれる
@@ -56,9 +64,15 @@ def _fetch_query_entries(query):
     url = f"https://news.google.com/rss/search?q={quote(search_term)}&hl=ja&gl=JP&ceid=JP:ja"
 
     try:
-        feed = feedparser.parse(url)
+        response = requests.get(url, headers=REQUEST_HEADERS, timeout=15)
+        response.raise_for_status()
+        feed = feedparser.parse(response.content)
     except Exception as e:
         print(f"  [!] 取得失敗（{query}）: {e}")
+        return []
+
+    if feed.bozo and not feed.entries:
+        print(f"  [!] フィード解析エラー（{query}）: {feed.get('bozo_exception')}")
         return []
 
     entries = []
