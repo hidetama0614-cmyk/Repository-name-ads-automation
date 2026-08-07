@@ -39,43 +39,63 @@ SEARCH_QUERIES = [
 ]
 
 # 1クエリあたりの取得件数の上限（多すぎるとAIへの入力が肥大化するため）
-MAX_PER_QUERY = 8
+MAX_PER_QUERY = 4
+
+# AIに渡す候補記事の総数の上限（Groq無料枠のトークン上限に収めるため）
+MAX_TOTAL_CANDIDATES = 20
 
 
 # ---------------------------------------------------------------------------
 # 1. Googleニュース検索（RSS）から候補記事を収集
 # ---------------------------------------------------------------------------
 
+def _fetch_query_entries(query):
+    """1つのキーワードでGoogleニュースRSSを取得し、記事リストを返す。"""
+    # when:1d を付けると、Googleニュース側で「直近24時間」に絞り込んでくれる
+    search_term = f"{query} when:1d"
+    url = f"https://news.google.com/rss/search?q={quote(search_term)}&hl=ja&gl=JP&ceid=JP:ja"
+
+    try:
+        feed = feedparser.parse(url)
+    except Exception as e:
+        print(f"  [!] 取得失敗（{query}）: {e}")
+        return []
+
+    entries = []
+    for entry in feed.entries[:MAX_PER_QUERY]:
+        link = entry.get("link", "")
+        title = entry.get("title", "").strip()
+        if not link or not title:
+            continue
+        source = entry.get("source", {}).get("title", "") if isinstance(entry.get("source"), dict) else ""
+        entries.append({"title": title[:100], "url": link, "source": source})
+
+    return entries
+
+
 def fetch_news_candidates():
-    """検索キーワードごとにGoogleニュースRSSを取得し、直近24時間の記事候補をまとめる。"""
+    """検索キーワードごとにGoogleニュースRSSを取得し、直近24時間の記事候補をまとめる。
+
+    トークン上限対策として、特定のキーワードに偏らないよう各キーワードから
+    順番に1件ずつ拾う（ラウンドロビン）方式で、上限件数まで集める。
+    """
+    per_query_entries = [_fetch_query_entries(query) for query in SEARCH_QUERIES]
+
     candidates = []
     seen_links = set()
-
-    for query in SEARCH_QUERIES:
-        # when:1d を付けると、Googleニュース側で「直近24時間」に絞り込んでくれる
-        search_term = f"{query} when:1d"
-        url = f"https://news.google.com/rss/search?q={quote(search_term)}&hl=ja&gl=JP&ceid=JP:ja"
-
-        try:
-            feed = feedparser.parse(url)
-        except Exception as e:
-            print(f"  [!] 取得失敗（{query}）: {e}")
-            continue
-
-        for entry in feed.entries[:MAX_PER_QUERY]:
-            link = entry.get("link", "")
-            title = entry.get("title", "").strip()
-            if not link or not title or link in seen_links:
+    index = 0
+    while len(candidates) < MAX_TOTAL_CANDIDATES and any(index < len(e) for e in per_query_entries):
+        for entries in per_query_entries:
+            if index >= len(entries):
                 continue
-            seen_links.add(link)
-
-            source = entry.get("source", {}).get("title", "") if isinstance(entry.get("source"), dict) else ""
-            candidates.append({
-                "title": title,
-                "url": link,
-                "source": source,
-                "published": entry.get("published", ""),
-            })
+            entry = entries[index]
+            if entry["url"] in seen_links:
+                continue
+            seen_links.add(entry["url"])
+            candidates.append(entry)
+            if len(candidates) >= MAX_TOTAL_CANDIDATES:
+                break
+        index += 1
 
     return candidates
 
@@ -119,7 +139,7 @@ def select_and_summarize(candidates):
         try:
             response = client.chat.completions.create(
                 model=MODEL,
-                max_tokens=2048,
+                max_tokens=1024,
                 messages=[
                     {"role": "system", "content": PICK_SYSTEM_PROMPT},
                     {"role": "user", "content": user_message},
