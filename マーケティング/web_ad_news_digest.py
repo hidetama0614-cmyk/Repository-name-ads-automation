@@ -1,8 +1,8 @@
 """
-web_ad_news_digest.py — 直近24時間のWEB広告関連ニュースを要約してSlack通知するスクリプト
+web_ad_news_digest.py — 直近24時間の「AI×WEB広告」ニュースを要約してSlack通知するスクリプト
 
 処理の流れ:
-    1. Googleニュース検索（RSS）から、WEB広告関連のキーワードで直近24時間の記事を収集
+    1. Googleニュース検索（RSS）から、AIとWEB広告の組み合わせに関するキーワードで直近24時間の記事を収集
     2. Groq社のAI（llama-3.3-70b-versatile）に、重要度の高い5件を選ばせて日本語で要約
     3. Slackに通知（タイトル・要約・情報元URL付き）
 """
@@ -12,7 +12,6 @@ import json
 import re
 import time
 from datetime import date
-from difflib import SequenceMatcher
 from urllib.parse import quote
 
 import feedparser
@@ -27,17 +26,16 @@ SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_NEWS_URL")
 MODEL             = "llama-3.3-70b-versatile"
 PICK_COUNT        = 5
 
-# WEB広告運用の実務に直結するニュースだけを狙うための検索キーワード
-# （「デジタルマーケティング」等の広すぎるキーワードは無関係な一般ニュースを
-#   多く含んでしまうため使わない）
+# 「AIとWEB広告の組み合わせ」に絞った検索キーワード
+# （プラットフォーム名単体や規制ニュースは、AIと無関係な話題まで拾ってしまうため使わない）
 SEARCH_QUERIES = [
-    "Google広告",
-    "Meta広告",
-    "Yahoo広告",
-    "TikTok広告",
-    "リスティング広告",
-    "広告 AI",
-    "デジタル広告 規制",
+    "広告 AI エージェント",
+    "広告 生成AI",
+    "Google広告 AI",
+    "Meta広告 AI",
+    "広告運用 AI 自動化",
+    "ChatGPT 広告",
+    "広告 AI ツール",
 ]
 
 # 1クエリあたりの取得件数の上限（多すぎるとAIへの入力が肥大化するため）
@@ -47,7 +45,9 @@ MAX_PER_QUERY = 6
 MAX_TOTAL_CANDIDATES = 20
 
 # 同じ出来事を報じた記事同士とみなすタイトルの類似度のしきい値（0〜1）
-DUPLICATE_TITLE_THRESHOLD = 0.6
+# 媒体ごとに見出しの言い回し・語順が異なるため、語順に影響されない
+# 文字bi-gram（2文字の組）の重なり具合（Jaccard類似度）で判定する
+DUPLICATE_TITLE_THRESHOLD = 0.35
 
 
 # ---------------------------------------------------------------------------
@@ -99,10 +99,22 @@ def _fetch_query_entries(query):
     return entries
 
 
-def _is_duplicate_title(title, existing_titles):
-    """同じ出来事を別の媒体が報じた記事（タイトルが似ている）かどうかを判定する。"""
-    for existing in existing_titles:
-        if SequenceMatcher(None, title, existing).ratio() >= DUPLICATE_TITLE_THRESHOLD:
+def _title_bigrams(title):
+    """タイトルを2文字ずつの組（bi-gram）の集合にする。語順に依存しない比較のため。"""
+    return {title[i:i + 2] for i in range(len(title) - 1)}
+
+
+def _is_duplicate_title(title, existing_bigram_sets):
+    """同じ出来事を別の媒体が報じた記事（見出しの言い回しが違うだけ）かどうかを判定する。"""
+    bigrams = _title_bigrams(title)
+    if not bigrams:
+        return False
+    for existing in existing_bigram_sets:
+        union = bigrams | existing
+        if not union:
+            continue
+        similarity = len(bigrams & existing) / len(union)
+        if similarity >= DUPLICATE_TITLE_THRESHOLD:
             return True
     return False
 
@@ -119,17 +131,17 @@ def fetch_news_candidates():
 
     candidates = []
     seen_links = set()
-    seen_titles = []
+    seen_title_bigrams = []
     index = 0
     while len(candidates) < MAX_TOTAL_CANDIDATES and any(index < len(e) for e in per_query_entries):
         for entries in per_query_entries:
             if index >= len(entries):
                 continue
             entry = entries[index]
-            if entry["url"] in seen_links or _is_duplicate_title(entry["title"], seen_titles):
+            if entry["url"] in seen_links or _is_duplicate_title(entry["title"], seen_title_bigrams):
                 continue
             seen_links.add(entry["url"])
-            seen_titles.append(entry["title"])
+            seen_title_bigrams.append(_title_bigrams(entry["title"]))
             candidates.append(entry)
             if len(candidates) >= MAX_TOTAL_CANDIDATES:
                 break
@@ -142,21 +154,23 @@ def fetch_news_candidates():
 # 2. AIに重要な5件の選定・要約を依頼
 # ---------------------------------------------------------------------------
 
-PICK_SYSTEM_PROMPT = """あなたはWEB広告業界に詳しいニュース編集者です。
-読者は、通販（D2C）事業でGoogle広告・Meta広告・Yahoo広告などのWEB広告運用を担当している実務者です。
+PICK_SYSTEM_PROMPT = """あなたはWEB広告×AI分野に詳しいニュース編集者です。
+読者は、通販（D2C）事業でGoogle広告・Meta広告・Yahoo広告などのWEB広告運用を担当している実務者で、
+特に「AIとWEB広告の組み合わせ」に強い関心があります。
 
-渡された「直近24時間のニュース候補一覧」から、読者の実務に直接関係する記事だけを最大5件選び、それぞれ日本語で2〜3文の要約を作成してください。
+渡された「直近24時間のニュース候補一覧」から、AIとWEB広告運用が組み合わさった記事だけを最大5件選び、それぞれ日本語で2〜3文の要約を作成してください。
 
-【選ぶべき対象（実務に関係するもの）】
-・Google広告・Meta広告（Facebook/Instagram）・Yahoo広告・TikTok広告など主要WEB広告プラットフォームの仕様変更・新機能・アップデート
-・広告の自動化・AI機能に関する動き（Google Performance Max、Meta Advantage+等）
-・WEB広告の運用に影響する規制・プライバシー・Cookie関連の制度変更
-・デジタルマーケティング全般で、WEB広告運用や販促施策に活かせる実務的な話題
+【選ぶべき対象（AI×WEB広告に関するもの）】
+・広告運用を自動化・効率化するAIエージェント／AIツールの新機能・提供開始
+・Google広告・Meta広告・Yahoo広告・TikTok広告などの、AIを使った新機能・アップデート（Performance Max、Advantage+等）
+・生成AIを使った広告クリエイティブ制作・広告文生成・入札最適化・ターゲティングの動き
+・ChatGPTなど対話AI・AIプラットフォーム上の広告機能に関する動き
 
-【除外すべき対象（実務に関係しないもの）】
+【除外すべき対象】
+・AIが絡まない、WEB広告プラットフォーム単体の一般ニュース
+・AIが絡まない、広告の規制・詐欺対策・行政要請などのニュース
 ・WEB広告と無関係な一般的な企業ニュース・株価・人事異動
 ・テレビCM・新聞広告・交通広告など、オフライン広告のみの話題
-・自社の業務に関係しない業界（不動産・金融など）の広告出稿事例の紹介のみの記事
 ・具体的な運用アクションに繋がらない、単なる話題性・炎上ニュース
 
 同じ出来事を報じている記事が複数あっても、1件としてまとめて扱い、重複して選ばないでください。
@@ -184,7 +198,7 @@ def select_and_summarize(candidates):
 
     client = Groq(api_key=GROQ_API_KEY)
     user_message = (
-        f"以下は直近24時間のWEB広告関連ニュース候補（{len(candidates)}件）です。\n\n"
+        f"以下は直近24時間の広告関連ニュース候補（{len(candidates)}件）です。\n\n"
         + json.dumps(candidates, ensure_ascii=False, indent=2)
     )
 
@@ -226,12 +240,12 @@ def send_slack(picks):
     today = date.today().strftime("%Y/%m/%d")
 
     if not picks:
-        text = f"📰 *WEB広告関連ニュース サマリー* — {today}\n直近24時間で該当するニュースは見つかりませんでした。"
+        text = f"📰 *AI×WEB広告 ニュース サマリー* — {today}\n直近24時間で該当するニュースは見つかりませんでした。"
         requests.post(SLACK_WEBHOOK_URL, json={"text": text})
         return
 
     lines = [
-        f"📰 *WEB広告関連ニュース サマリー* — {today}",
+        f"📰 *AI×WEB広告 ニュース サマリー* — {today}",
         f"直近24時間の主要ニュース TOP{len(picks)}",
         "",
     ]
