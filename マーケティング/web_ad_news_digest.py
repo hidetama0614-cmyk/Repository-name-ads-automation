@@ -12,6 +12,7 @@ import json
 import re
 import time
 from datetime import date
+from difflib import SequenceMatcher
 from urllib.parse import quote
 
 import feedparser
@@ -26,23 +27,27 @@ SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_NEWS_URL")
 MODEL             = "llama-3.3-70b-versatile"
 PICK_COUNT        = 5
 
-# WEB広告運用・デジタルマーケティングの実務に関係するニュースを集めるための検索キーワード
+# WEB広告運用の実務に直結するニュースだけを狙うための検索キーワード
+# （「デジタルマーケティング」等の広すぎるキーワードは無関係な一般ニュースを
+#   多く含んでしまうため使わない）
 SEARCH_QUERIES = [
     "Google広告",
     "Meta広告",
     "Yahoo広告",
     "TikTok広告",
     "リスティング広告",
-    "デジタルマーケティング",
     "広告 AI",
     "デジタル広告 規制",
 ]
 
 # 1クエリあたりの取得件数の上限（多すぎるとAIへの入力が肥大化するため）
-MAX_PER_QUERY = 4
+MAX_PER_QUERY = 6
 
 # AIに渡す候補記事の総数の上限（Groq無料枠のトークン上限に収めるため）
 MAX_TOTAL_CANDIDATES = 20
+
+# 同じ出来事を報じた記事同士とみなすタイトルの類似度のしきい値（0〜1）
+DUPLICATE_TITLE_THRESHOLD = 0.6
 
 
 # ---------------------------------------------------------------------------
@@ -55,6 +60,13 @@ REQUEST_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+
+
+def _clean_title(raw_title):
+    """Googleニュースのタイトル末尾に付く「 - 媒体名」を取り除く。"""
+    if " - " in raw_title:
+        raw_title = raw_title.rsplit(" - ", 1)[0]
+    return raw_title.strip()
 
 
 def _fetch_query_entries(query):
@@ -78,7 +90,7 @@ def _fetch_query_entries(query):
     entries = []
     for entry in feed.entries[:MAX_PER_QUERY]:
         link = entry.get("link", "")
-        title = entry.get("title", "").strip()
+        title = _clean_title(entry.get("title", ""))
         if not link or not title:
             continue
         source = entry.get("source", {}).get("title", "") if isinstance(entry.get("source"), dict) else ""
@@ -87,25 +99,37 @@ def _fetch_query_entries(query):
     return entries
 
 
+def _is_duplicate_title(title, existing_titles):
+    """同じ出来事を別の媒体が報じた記事（タイトルが似ている）かどうかを判定する。"""
+    for existing in existing_titles:
+        if SequenceMatcher(None, title, existing).ratio() >= DUPLICATE_TITLE_THRESHOLD:
+            return True
+    return False
+
+
 def fetch_news_candidates():
     """検索キーワードごとにGoogleニュースRSSを取得し、直近24時間の記事候補をまとめる。
 
     トークン上限対策として、特定のキーワードに偏らないよう各キーワードから
     順番に1件ずつ拾う（ラウンドロビン）方式で、上限件数まで集める。
+    同じ出来事を複数媒体が報じている場合はタイトルの類似度で判定し、
+    最初に見つかった1件だけを残す（別媒体・別URLでも重複扱いにする）。
     """
     per_query_entries = [_fetch_query_entries(query) for query in SEARCH_QUERIES]
 
     candidates = []
     seen_links = set()
+    seen_titles = []
     index = 0
     while len(candidates) < MAX_TOTAL_CANDIDATES and any(index < len(e) for e in per_query_entries):
         for entries in per_query_entries:
             if index >= len(entries):
                 continue
             entry = entries[index]
-            if entry["url"] in seen_links:
+            if entry["url"] in seen_links or _is_duplicate_title(entry["title"], seen_titles):
                 continue
             seen_links.add(entry["url"])
+            seen_titles.append(entry["title"])
             candidates.append(entry)
             if len(candidates) >= MAX_TOTAL_CANDIDATES:
                 break
@@ -135,6 +159,7 @@ PICK_SYSTEM_PROMPT = """あなたはWEB広告業界に詳しいニュース編�
 ・自社の業務に関係しない業界（不動産・金融など）の広告出稿事例の紹介のみの記事
 ・具体的な運用アクションに繋がらない、単なる話題性・炎上ニュース
 
+同じ出来事を報じている記事が複数あっても、1件としてまとめて扱い、重複して選ばないでください。
 本当に関係する記事が5件に満たない場合は、無理に5件そろえず、関係の薄い記事は入れずに件数を減らしてください（0件でも構いません）。
 
 必ず以下のJSON形式のみで回答してください（他の文章は不要）：
