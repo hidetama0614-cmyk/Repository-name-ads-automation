@@ -3,7 +3,7 @@ web_ad_news_digest.py — 直近24時間の「AI×WEB広告」ニュースを要
 
 処理の流れ:
     1. Googleニュース検索（RSS）から、AIとWEB広告の組み合わせに関するキーワードで直近24時間の記事を収集
-    2. Groq社のAI（llama-3.3-70b-versatile）に、重要度の高い5件を選ばせて日本語で要約
+    2. Groq社のAI（openai/gpt-oss-20b）に、重要度の高い5件を選ばせて日本語で要約
     3. Slackに通知（タイトル・要約・情報元URL付き）
 """
 
@@ -23,7 +23,7 @@ load_dotenv()
 
 GROQ_API_KEY      = os.getenv("GROQ_API_KEY")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_NEWS_URL")
-MODEL             = "llama-3.3-70b-versatile"
+MODEL             = "openai/gpt-oss-20b"
 PICK_COUNT        = 5
 
 # 「AIとWEB広告の組み合わせ」に絞った検索キーワード
