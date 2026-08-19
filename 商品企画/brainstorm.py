@@ -40,7 +40,7 @@ load_dotenv(os.path.join(TECH_DIR, ".env"))
 # ─── 設定 ────────────────────────────────────────────────
 SPREADSHEET_ID = "1UgaBWytuz08spedLGybh44j0S2XLQQidpzRB4LaWjR4"
 TEMPLATE_TAB   = "商品コンセプトシート"
-MODEL          = "llama-3.3-70b-versatile"
+MODEL          = "openai/gpt-oss-20b"
 MAX_TOKENS     = 8192
 
 # LPのテキストを取得するときの最大文字数（長すぎるとAPIに送れないため）
