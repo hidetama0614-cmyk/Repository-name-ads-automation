@@ -11,7 +11,7 @@ import os
 import json
 import re
 import time
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import feedparser
@@ -20,6 +20,8 @@ from groq import Groq
 from dotenv import load_dotenv
 
 load_dotenv()
+
+JST = timezone(timedelta(hours=9))
 
 GROQ_API_KEY      = os.getenv("GROQ_API_KEY")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_NEWS_URL")
@@ -243,7 +245,7 @@ def send_slack(picks):
     （ニュース自体は見つかっていたが、処理エラーで通知できなかったケース）。
     picks が空リストの場合は「該当するニュースが本当になかった」ことを示す。
     """
-    today = date.today().strftime("%Y/%m/%d")
+    today = datetime.now(JST).strftime("%Y/%m/%d")
 
     if picks is None:
         text = (
