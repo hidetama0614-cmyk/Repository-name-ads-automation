@@ -207,6 +207,7 @@ def select_and_summarize(candidates):
             response = client.chat.completions.create(
                 model=MODEL,
                 max_tokens=2048,
+                response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": PICK_SYSTEM_PROMPT},
                     {"role": "user", "content": user_message},
@@ -217,10 +218,10 @@ def select_and_summarize(candidates):
             if match:
                 data = json.loads(match.group())
                 return data.get("picks", [])[:PICK_COUNT]
-            print(f"  [!] JSON未検出 (試行 {attempt + 1}/3)")
+            print(f"  [!] JSON未検出 (試行 {attempt + 1}/3): {text[:300]!r}")
 
         except json.JSONDecodeError as e:
-            print(f"  [!] JSON解析失敗 (試行 {attempt + 1}/3): {e}")
+            print(f"  [!] JSON解析失敗 (試行 {attempt + 1}/3): {e} / 応答内容: {text[:300]!r}")
         except Exception as e:
             print(f"  [!] API エラー (試行 {attempt + 1}/3): {e}")
 
@@ -228,7 +229,7 @@ def select_and_summarize(candidates):
             time.sleep(5)
 
     print("  [X] AIによる要約に失敗しました。")
-    return []
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -236,8 +237,22 @@ def select_and_summarize(candidates):
 # ---------------------------------------------------------------------------
 
 def send_slack(picks):
-    """要約結果をSlackに通知する。"""
+    """要約結果をSlackに通知する。
+
+    picks が None の場合は「AIによる要約処理が失敗した」ことを示す
+    （ニュース自体は見つかっていたが、処理エラーで通知できなかったケース）。
+    picks が空リストの場合は「該当するニュースが本当になかった」ことを示す。
+    """
     today = date.today().strftime("%Y/%m/%d")
+
+    if picks is None:
+        text = (
+            f"📰 *AI×WEB広告 ニュース サマリー* — {today}\n"
+            "⚠️ ニュース記事は見つかりましたが、AIによる要約処理でエラーが発生したため通知できませんでした。"
+            "実行ログを確認してください。"
+        )
+        requests.post(SLACK_WEBHOOK_URL, json={"text": text})
+        return
 
     if not picks:
         text = f"📰 *AI×WEB広告 ニュース サマリー* — {today}\n直近24時間で該当するニュースは見つかりませんでした。"
@@ -271,7 +286,7 @@ def main():
 
     print("AIによる重要記事の選定・要約中...")
     picks = select_and_summarize(candidates)
-    print(f"  選定件数：{len(picks)}")
+    print(f"  選定件数：{'エラー' if picks is None else len(picks)}")
 
     send_slack(picks)
     print("Slackに通知しました")
